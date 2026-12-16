@@ -63,7 +63,8 @@ const SITE = 'https://minfee.github.io/yuzuk-ascii/gul.html';
 function shareLink() { return SITE + '?t=' + encodeURIComponent(lines.join('|')).replace(/%7C/g, '|'); }
 document.getElementById('txt').value = lines.join('\n');
 
-let textMask = null, textOrder = null;
+let textMask = null, textOrder = null, TC = 0, TR = 0;
+const TS = 2;             // yazı ızgarası sıklığı
 function resize() {
   const W = innerWidth, H = innerHeight;
   const codeOn = document.body.classList.contains('code');
@@ -80,11 +81,13 @@ function resize() {
 }
 function buildText() {
   // yazıyı ızgara çözünürlüğünde bir maskeye çiz
-  const S = 4, ow = COLS * S, oh = Math.round(ROWS * CHAR_ASPECT * S);
+  // yazı, sahneden 2 kat sık ızgarada çizilir: harfler daha çok karakterden oluşur, okunur
+  TC = COLS * TS; TR = ROWS * TS;
+  const S = 3, ow = TC * S, oh = Math.round(TR * CHAR_ASPECT * S);
   const o = document.createElement('canvas'); o.width = ow; o.height = oh;
   const g = o.getContext('2d');
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const maxW = ow * 0.92, maxH = oh * 0.33;
+  const maxW = ow * 0.94, maxH = oh * 0.3;
   const U = lines.map(l => l.toLocaleUpperCase('tr-TR'));
   const setF = s => { g.font = `900 ${s}px "Arial Black", Impact, sans-serif`; };
   const wrapAll = () => {
@@ -100,10 +103,10 @@ function buildText() {
     return out;
   };
   // harfler okunur kalsın diye önce satırlara böl, gerekirse küçült
-  let fs = Math.min(ow * 0.15, oh * 0.09), rows, wide;
+  let fs = Math.min(ow * 0.2, oh * 0.12), rows, wide;
   for (;;) {
     setF(fs); rows = wrapAll(); wide = Math.max(...rows.map(r => g.measureText(r).width), 1);
-    if ((wide <= maxW && rows.length * fs * 1.08 <= maxH) || fs < ow * 0.09) break;
+    if ((wide <= maxW && rows.length * fs * 1.08 <= maxH) || fs < ow * 0.1) break;
     fs *= 0.93;
   }
   const fit = Math.min(1, maxW / wide, maxH / (rows.length * fs * 1.08));
@@ -111,14 +114,14 @@ function buildText() {
   const top = oh * 0.035, gap = fs * 1.08;
   rows.forEach((l, i) => g.fillText(l, ow / 2, top + fs / 2 + i * gap));
   const d = g.getImageData(0, 0, ow, oh).data;
-  textMask = new Uint8Array(COLS * ROWS); textOrder = new Float32Array(COLS * ROWS);
-  for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
+  textMask = new Uint8Array(TC * TR); textOrder = new Float32Array(TC * TR);
+  for (let j = 0; j < TR; j++) for (let i = 0; i < TC; i++) {
     const y0 = Math.floor(j * CHAR_ASPECT * S), y1 = Math.min(oh, Math.floor((j + 1) * CHAR_ASPECT * S));
     let sum = 0, cnt = 0;
     for (let y = y0; y < y1; y++) for (let x = i * S; x < i * S + S; x++) { sum += d[(y * ow + x) * 4 + 3]; cnt++; }
     const cov = cnt ? sum / (cnt * 255) : 0;
-    textMask[j * COLS + i] = cov > 0.42 ? 2 : cov > 0.18 ? 1 : 0;
-    textOrder[j * COLS + i] = i / COLS * 0.7 + j / ROWS * 0.6 + Math.random() * 0.25;
+    textMask[j * TC + i] = cov > 0.5 ? 2 : cov > 0.2 ? 1 : 0;
+    textOrder[j * TC + i] = i / TC * 0.7 + j / TR * 0.6 + Math.random() * 0.2;
   }
 }
 
@@ -281,22 +284,6 @@ function frame(now) {
     const sy2 = PH / 2 - (j + 0.5) * CH;
     for (let i = 0; i < COLS; i++) {
       const idx = j * COLS + i;
-      if (textMask[idx]) {
-        const r0 = textOrder[idx];
-        if (reveal > r0) {
-          const k = clamp((reveal - r0) * 4, 0, 1);
-          let ch, col;
-          if (k < 1 && Math.random() < 0.7) { ch = scramble[(Math.random() * scramble.length) | 0]; col = `rgba(255,255,255,${0.8 * fade})`; }
-          else {
-            const edge = textMask[idx] === 1;
-            ch = edge ? '+' : (i * 7 + j * 3) % 5 ? '#' : '@';
-            const L = 80 + 20 * Math.sin(t * 2.5 - i * 0.18 + j * 0.1);
-            col = `hsla(350,25%,${L}%,${fade * (edge ? 0.55 : 1)})`;
-          }
-          X.fillStyle = col; X.fillText(ch, i * CW, j * CH);
-          continue;
-        }
-      }
       const sx = (i + 0.5) * CW - PW / 2;
       let dx = sx * rt[0] + sy2 * up[0] + f * fw[0], dy = sx * rt[1] + sy2 * up[1] + f * fw[1], dz = sx * rt[2] + sy2 * up[2] + f * fw[2];
       const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
@@ -350,6 +337,29 @@ function frame(now) {
     if (p.life <= 0 || p.y > PH) { parts.splice(k, 1); continue; }
     X.fillStyle = p.fall ? `hsla(350,85%,45%,${Math.min(1, p.life) * fade})` : `hsla(${p.hue},100%,78%,${p.life * fade})`;
     X.fillText(p.ch, p.x, p.y);
+  }
+
+  // --- yazı (sık ızgara, arkası karartılmış, okunur) ---
+  if (reveal > 0) {
+    const tw = CW / TS, th = CH / TS;
+    X.font = `800 ${th * 0.98}px ui-monospace,Menlo,Consolas,monospace`;
+    for (let j = 0; j < TR; j++) for (let i = 0; i < TC; i++) {
+      const idx = j * TC + i, m = textMask[idx];
+      if (!m) continue;
+      const r0 = textOrder[idx];
+      if (reveal <= r0) continue;
+      const k = clamp((reveal - r0) * 4, 0, 1);
+      X.fillStyle = `rgba(0,0,0,${0.9 * fade})`; X.fillRect(i * tw, j * th, tw, th);
+      let ch, col;
+      if (k < 1 && Math.random() < 0.6) { ch = scramble[(Math.random() * scramble.length) | 0]; col = `rgba(255,255,255,${0.75 * fade})`; }
+      else if (m === 1) { ch = '*'; col = `hsla(350,30%,82%,${0.75 * fade})`; }
+      else {
+        ch = (i * 7 + j * 3) % 6 ? '#' : '@';
+        const L = 90 + 10 * Math.sin(t * 2.5 - i * 0.09 + j * 0.05);
+        col = `hsla(350,30%,${L}%,${fade})`;
+      }
+      X.fillStyle = col; X.fillText(ch, i * tw, j * th);
+    }
   }
 
   // --- parlama ---
