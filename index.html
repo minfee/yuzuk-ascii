@@ -32,7 +32,12 @@
   <textarea id="txt">BENİMLE
 EVLENİR
 MİSİN?</textarea>
-  <div style="margin-top:8px;display:flex;gap:6px"><button id="apply">Uygula</button></div>
+  <div style="margin-top:8px;display:flex;gap:6px"><button id="apply">Uygula ve link al</button></div>
+  <div id="share" style="display:none;margin-top:12px">
+    <label>Bu linki gönder, açan kişi senin yazını görür:</label>
+    <input id="link" readonly style="width:100%;box-sizing:border-box;background:#000;color:#e8b04a;border:1px solid #333;border-radius:6px;font:12px ui-monospace,monospace;padding:7px">
+    <div style="margin-top:6px;display:flex;gap:6px;align-items:center"><button id="copy">Kopyala</button><span id="copied" style="color:#8f8"></span></div>
+  </div>
 </div>
 <div id="ui">
   <button id="edit">✎ Yazı</button>
@@ -49,7 +54,14 @@ let FOC = 1;                           // kod açıkken sahne biraz yakınlaşı
 const CHAR_ASPECT = 1.85;              // hücre yüksekliği / genişliği
 const RAMP = " .:-=+*#%@";
 let lines = ["BENİMLE", "EVLENİR", "MİSİN?"];
-try { const q = new URLSearchParams(location.search).get('t'); if (q) lines = q.split('|'); } catch (e) {}
+// yazı linkten gelir: ?t=SATIR1|SATIR2 (ya da #t=...)
+try {
+  let q = new URLSearchParams(location.search).get('t');
+  if (!q && location.hash.startsWith('#t=')) q = decodeURIComponent(location.hash.slice(3));
+  if (q) lines = q.split('|').map(s => s.trim()).filter(Boolean).slice(0, 6);
+} catch (e) {}
+const SITE = 'https://minfee.github.io/yuzuk-ascii/';
+function shareLink() { return SITE + '?t=' + encodeURIComponent(lines.join('|')).replace(/%7C/g, '|'); }
 document.getElementById('txt').value = lines.join('\n');
 
 let textMask = null, textOrder = null;
@@ -418,7 +430,15 @@ document.getElementById('edit').onclick = () => { panel.classList.toggle('open')
 document.getElementById('apply').onclick = () => {
   lines = document.getElementById('txt').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 6);
   if (!lines.length) lines = [" "];
-  buildText(); t0 = performance.now(); parts.length = 0; restartRoll(); panel.classList.remove('open');
+  buildText(); t0 = performance.now(); parts.length = 0; restartRoll();
+  document.getElementById('link').value = shareLink();
+  document.getElementById('share').style.display = 'block';
+  document.getElementById('copied').textContent = '';
+};
+document.getElementById('copy').onclick = async () => {
+  const inp = document.getElementById('link'), msg = document.getElementById('copied');
+  try { await navigator.clipboard.writeText(inp.value); msg.textContent = 'Kopyalandı ✓'; }
+  catch (e) { inp.focus(); inp.select(); msg.textContent = 'Seçildi, Ctrl+C ile kopyala'; }
 };
 // fare durunca butonlar gizlenir (kayıt için)
 const ui = document.getElementById('ui'); let hideT;
