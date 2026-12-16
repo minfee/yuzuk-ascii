@@ -44,14 +44,136 @@ SEVİYORUM</textarea>
   <button id="replay">↻ Baştan</button>
   <button id="full">⛶ Tam ekran</button>
 </div>
+<script type="text/plain" id="wsrc">
+// 3B ışın hesabı: her çekirdek satırların bir kısmını hesaplar
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+function smin(a, b, k) { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h); }
+function capsule(px, py, pz, ax, ay, az, bx, by, bz, r) {
+  const bax = bx - ax, bay = by - ay, baz = bz - az, pax = px - ax, pay = py - ay, paz = pz - az;
+  const h = clamp((pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz), 0, 1);
+  const dx = pax - bax * h, dy = pay - bay * h, dz = paz - baz * h;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
+}
+let S = null, PET = null, caps = null, NP = 11, pY = 0, rimR = 0, lastRim = 0, lastMat = 0;
+function petalD(px, py, pz, o) {
+  const c = PET[o], s = PET[o + 1];
+  let x = c * px + s * pz - PET[o + 2], z = -s * px + c * pz, y = py - PET[o + 3];
+  const ct = PET[o + 6], st = PET[o + 7];
+  const xl = ct * x - st * y, yl = st * x + ct * y;
+  const h = PET[o + 4], hh = h * 0.5, ww = PET[o + 5] * 0.5, T = 0.032;
+  pY = yl / h;
+  const up = Math.max(0, yl - h * 0.55);
+  const bx = xl + PET[o + 8] * z * z - PET[o + 9] * up * up * 1.6;
+  const ey = yl - hh;
+  const k0 = Math.sqrt(bx * bx / (T * T) + ey * ey / (hh * hh) + z * z / (ww * ww));
+  const k1 = Math.sqrt(bx * bx / (T * T * T * T) + ey * ey / (hh * hh * hh * hh) + z * z / (ww * ww * ww * ww));
+  return k0 * (k0 - 1) / k1;
+}
+function capD(px, py, pz, o) { return capsule(px, py, pz, caps[o], caps[o + 1], caps[o + 2], caps[o + 3], caps[o + 4], caps[o + 5], caps[o + 6]); }
+function handD(px, py, pz) {
+  const qx = px - S.hx, qy = py - S.hy, qz = pz - S.hz;
+  const x = -qz, y = -qx, z = qy;
+  const qxB = Math.abs(x) - 0.50, qyB = Math.abs(y + 0.01) - 0.06, qzB = Math.abs(z) - 0.40;
+  const bnd = Math.sqrt(x * x + y * y + z * z) - 1.4;
+  const arm = capD(x, y, z, (S.nCaps - 1) * 7);
+  if (bnd > 0.3) return Math.min(bnd, arm);
+  const ox = Math.max(qxB, 0), oy = Math.max(qyB, 0), oz = Math.max(qzB, 0);
+  let d = Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qxB, Math.max(qyB, qzB)), 0) - 0.10;
+  for (let i = 0; i < S.nCaps - 1; i++) d = smin(d, capD(x, y, z, i * 7), 0.07);
+  return smin(d, arm, 0.22);
+}
+function plantD(px, py, pz) {
+  let x = px, y = py - S.HY, z = pz;
+  x -= S.lean * y;
+  const lx = S.scs * x + S.ssn * z, lz = -S.ssn * x + S.scs * z; x = lx; z = lz;
+  let dRose = 1e9, dGreen = 1e9;
+  const hb = Math.sqrt(x * x + (y - 0.25) * (y - 0.25) + z * z) - 1.05;
+  if (hb > 0.25) { dRose = hb; dGreen = hb; }
+  else {
+    for (let i = 0; i < S.nHead; i++) {
+      const o = i * NP, d = petalD(x, y, z, o);
+      if (PET[o + 10] === 1) { if (d < dRose) { dRose = d; rimR = pY; } } else if (d < dGreen) dGreen = d;
+    }
+    const dc = Math.sqrt(x * x + (y - 0.2) * (y - 0.2) + z * z) - 0.09;
+    if (dc < dRose) { dRose = dc; rimR = 0.3; }
+  }
+  dGreen = Math.min(dGreen, capsule(x, y, z, 0, 0.04, 0, 0.03, -2.6, 0.01, 0.042));
+  if (y < -1.0 && y > -2.2) for (let i = S.nHead; i < S.nPet; i++) dGreen = smin(dGreen, petalD(x, y, z, i * NP), 0.03);
+  if (dRose < dGreen) { lastMat = 1; lastRim = rimR; return dRose; }
+  lastMat = 2; return dGreen;
+}
+function map(px, py, pz) {
+  let d = plantD(px, py, pz) * 0.7; let m = lastMat;
+  if (S.handOn) { const h = handD(px, py, pz); if (h < d) { d = h; m = 3; } }
+  lastMat = m; return d;
+}
+function hsl(h, s, l) {
+  h = ((h % 360) + 360) % 360 / 360; s = clamp(s, 0, 1); l = clamp(l, 0, 1);
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  const f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+  return [f(h + 1 / 3) * 255 | 0, f(h) * 255 | 0, f(h - 1 / 3) * 255 | 0];
+}
+onmessage = e => {
+  S = e.data; PET = S.PET; caps = S.caps;
+  const { COLS, ROWS, CW, CH, PW, PH, f, camPos, fw, rt, up, LIGHT, RIM, RM, k, N, RL } = S;
+  const rows = []; for (let j = k; j < ROWS; j += N) rows.push(j);
+  const out = new Uint8Array(rows.length * COLS * 4);
+  rows.forEach((j, r) => {
+    const sy2 = PH / 2 - (j + 0.5) * CH;
+    for (let i = 0; i < COLS; i++) {
+      if (!RM[j * COLS + i]) continue;
+      const sx = (i + 0.5) * CW - PW / 2;
+      let dx = sx * rt[0] + sy2 * up[0] + f * fw[0], dy = sx * rt[1] + sy2 * up[1] + f * fw[1], dz = sx * rt[2] + sy2 * up[2] + f * fw[2];
+      const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
+      let tt = 1.0, hit = false, px, py, pz, steps = 0;
+      for (; steps < 90; steps++) {
+        px = camPos[0] + dx * tt; py = camPos[1] + dy * tt; pz = camPos[2] + dz * tt;
+        const d = map(px, py, pz);
+        if (d < 0.003) { hit = true; break; }
+        tt += d; if (tt > 10) break;
+      }
+      if (!hit) continue;
+      const mat = lastMat, edgeR = lastRim;
+      if (S.clipGround && mat !== 3 && py < S.GROUND) continue;
+      const e2 = 0.003;
+      const a1 = map(px + e2, py - e2, pz - e2), a2 = map(px - e2, py - e2, pz + e2), a3 = map(px - e2, py + e2, pz - e2), a4 = map(px + e2, py + e2, pz + e2);
+      let nx = a1 - a2 - a3 + a4, ny = -a1 - a2 + a3 + a4, nz = -a1 + a2 - a3 + a4;
+      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const vd = -(nx * dx + ny * dy + nz * dz);
+      if (vd < 0 && mat !== 3) { nx = -nx; ny = -ny; nz = -nz; }
+      const dif = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+      const rim = Math.max(0, nx * RIM[0] + ny * RIM[1] + nz * RIM[2]);
+      const ao = 1 - steps / 120;
+      let lum, c;
+      if (mat === 1) {
+        const ly = py - S.HY;
+        const depth = clamp(1 - Math.hypot(px, pz) / 0.55, 0, 1) * clamp(ly / 0.5, 0, 1);
+        const edge = clamp((edgeR - 0.78) / 0.14, 0, 1);
+        lum = clamp((0.04 + dif * 0.6 + rim * 0.25 + S.glow * 0.08) * ao * ao * (1 - depth * 0.6) + edge * 0.55, 0, 1);
+        c = hsl(350 + edge * 4, (85 - edge * 15) / 100, (12 + 45 * lum + edge * 18) / 100);
+      } else if (mat === 3) {
+        const spec = Math.pow(Math.max(0, dif), 8);
+        lum = clamp((0.12 + dif * 0.75 + rim * 0.35 + spec * 0.2) * ao, 0, 1);
+        const w = Math.min(255, 255 * lum * 1.1) | 0; c = [w, w, w * 0.96 | 0];
+      } else {
+        lum = clamp((0.14 + dif * 0.75 + rim * 0.3) * ao, 0, 1);
+        const w = Math.min(235, 235 * lum * 1.1) | 0; c = [w, w, w * 0.97 | 0];
+      }
+      const ci = Math.min(RL - 1, Math.max(1, Math.round(lum * (RL - 1))));
+      const o = (r * COLS + i) * 4; out[o] = ci; out[o + 1] = c[0]; out[o + 2] = c[1]; out[o + 3] = c[2];
+    }
+  });
+  postMessage({ id: S.id, k, N, COLS, out }, [out.buffer]);
+};
+</script>
 <script>
 "use strict";
 // ---------- kurulum ----------
 const C = document.getElementById('c'), X = C.getContext('2d');
-let COLS = 84, ROWS = 0, CW = 0, CH = 0, PW = 0, PH = 0;
+let COLS = 104, ROWS = 0, CW = 0, CH = 0, PW = 0, PH = 0;
 let FOC = 1;                           // kod açıkken sahne biraz yakınlaşır
 const CHAR_ASPECT = 1.85;              // hücre yüksekliği / genişliği
-const RAMP = " .:-=+*#%@";
+const RAMP = " .'`,:;-~=+*xo#%&@";
 let lines = ["SENİ", "SEVİYORUM"];
 // yazı linkten gelir: ?t=SATIR1|SATIR2 (ya da #t=...)
 try {
@@ -215,7 +337,7 @@ function buildHand(t, open) {
   const t1 = L([0.05, 0.28, 0.52], [0.12, 0.06, 0.80]);
   const t2 = L([0.32, 0.40, 0.24], [0.42, 0.12, 0.98]);
   addCap(t0, t1, 0.125); addCap(t1, t2, 0.112);
-  addCap([-0.45, -0.02, 0], [-2.2, -3.2, 0.25], 0.36);   // bilek / kol (sağdan gelir)
+  addCap([-0.45, -0.02, 0], [-2.0, -2.6, -1.8], 0.29);   // bilek / kol (sağdan gelir)
 }
 // el yerel -> dünya: parmaklar kameradan uzağa (-z), avuç sola (-x), başparmak yukarı (+y)
 let hx = 3, hy = 0, hz = 2, handOn = true;
@@ -270,7 +392,8 @@ let fw, rt, up, camPos = camA;
 function setCam(t) {
   const k = ease((t - 5.5) / 3.2);
   const tg = [0, tgtA[1] + (HY + 0.15 - tgtA[1]) * k, 0];
-  const c = [camA[0] + (camB[0] - camA[0]) * k + Math.sin(t * 0.25) * 0.12, camA[1] + (camB[1] - camA[1]) * k, camA[2] + (camB[2] - camA[2]) * k];
+  const sh = Math.max(0, 1 - (t - T_CUT) / 0.45) * (t > T_CUT ? 1 : 0) * 0.05;
+  const c = [camA[0] + (camB[0] - camA[0]) * k + Math.sin(t * 0.25) * 0.12 + (Math.random() - 0.5) * sh, camA[1] + (camB[1] - camA[1]) * k + (Math.random() - 0.5) * sh, camA[2] + (camB[2] - camA[2]) * k];
   fw = norm(sub(tg, c)); rt = norm(cross(fw, [0, 1, 0])); up = cross(rt, fw); camPos = c;
 }
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -302,22 +425,38 @@ function dropPetal(sx, sy2) {
 const flies = Array.from({ length: 16 }, () => ({ x: Math.random(), y: 0.45 + Math.random() * 0.35, p: Math.random() * 6 }));
 
 // ---------- doğa (çayır, tepeler, gökyüzü) ----------
+// karanlık dalgası: koparılan noktadan dışarı yayılır, kenarı közleşir
+let WV = null, RM = null;
+function nat(ch, col, x, y) {
+  if (WV) {
+    const d = Math.hypot(x - WV.x, (y - WV.y) * 1.1);
+    if (d < WV.R - WV.band) return;
+    if (d < WV.R) {
+      const e = (d - (WV.R - WV.band)) / WV.band;           // 0 iç, 1 dış kenar
+      X.globalAlpha = 0.35 + 0.65 * e;
+      X.fillStyle = `hsla(${18 + 30 * e},100%,${55 + 35 * e}%,1)`;
+      X.fillText(e > 0.6 ? '*' : e > 0.3 ? '+' : '.', x, y); X.globalAlpha = 1; return;
+    }
+    X.globalAlpha = WV.dim;
+  }
+  X.fillStyle = col; X.fillText(ch, x, y); X.globalAlpha = 1;
+}
 function drawNature(t, horizon) {
   // gökyüzü: lacivert noktalar + ay
   for (let j = 0; j < horizon; j++) for (let i = 0; i < COLS; i += 1) {
     const h = hash(i, j);
-    if (h > 0.985) { const b = 0.4 + 0.4 * Math.sin(t * 2 + h * 40); X.fillStyle = `rgba(210,220,255,${b})`; X.fillText(h > 0.996 ? '+' : '.', i * CW, j * CH); }
-    else if (h < 0.09 && j > horizon * 0.35) { X.fillStyle = `rgba(40,60,120,${0.25 + 0.3 * j / horizon})`; X.fillText('.', i * CW, j * CH); }
+    if (h > 0.985) { const b = 0.4 + 0.4 * Math.sin(t * 2 + h * 40); nat(h > 0.996 ? '+' : '.', `rgba(210,220,255,${b})`, i * CW, j * CH); }
+    else if (h < 0.09 && j > horizon * 0.35) nat('.', `rgba(40,60,120,${0.25 + 0.3 * j / horizon})`, i * CW, j * CH);
   }
   const mx = Math.round(COLS * 0.78), my = Math.round(horizon * 0.25);
   for (let dj = -3; dj <= 3; dj++) for (let di = -6; di <= 6; di++) {
     const r = Math.hypot(di / 2, dj); if (r > 3) continue;
-    X.fillStyle = `rgba(255,248,215,${r > 2.4 ? 0.5 : 0.95})`; X.fillText(r > 2.4 ? 'o' : '@', (mx + di) * CW, (my + dj) * CH);
+    nat(r > 2.4 ? 'o' : '@', `rgba(255,248,215,${r > 2.4 ? 0.5 : 0.95})`, (mx + di) * CW, (my + dj) * CH);
   }
   // uzak tepeler
   for (let i = 0; i < COLS; i++) {
     const hh = Math.round(3 + 2.5 * Math.sin(i * 0.11) + 1.5 * Math.sin(i * 0.31 + 1));
-    for (let k = 0; k < hh; k++) { X.fillStyle = `hsla(140,35%,${10 + k * 2}%,1)`; X.fillText(k === hh - 1 ? '^' : '#', i * CW, (horizon - hh + k) * CH); }
+    for (let k = 0; k < hh; k++) nat(k === hh - 1 ? '^' : '#', `hsla(140,35%,${10 + k * 2}%,1)`, i * CW, (horizon - hh + k) * CH);
   }
   // çayır: aşağı indikçe yakın, sık, parlak
   for (let j = horizon; j < ROWS; j++) {
@@ -330,15 +469,54 @@ function drawNature(t, horizon) {
       let col = `hsla(${95 + h * 40},${40 + d * 25}%,${8 + d * 22 + h * 8}%,1)`;
       const fl = hash(i * 3.1, j * 7.7);
       if (fl > 0.985 && d > 0.1) { ch = '*'; col = fl > 0.993 ? 'hsl(50,95%,70%)' : 'hsl(300,60%,80%)'; }
-      X.fillStyle = col; X.fillText(ch, i * CW, j * CH);
+      nat(ch, col, i * CW, j * CH);
     }
   }
   // ateş böcekleri
   for (const f of flies) {
     const x = (f.x + Math.sin(t * 0.4 + f.p) * 0.04) * PW, y = (f.y + Math.cos(t * 0.5 + f.p) * 0.03) * PH;
     const b = 0.5 + 0.5 * Math.sin(t * 3 + f.p * 4);
-    X.fillStyle = `hsla(70,100%,70%,${b})`; X.fillText(b > 0.7 ? 'o' : '.', x, y);
+    nat(b > 0.7 ? 'o' : '.', `hsla(70,100%,70%,${b})`, x, y);
   }
+}
+
+
+// ---------- çoklu çekirdek ----------
+let WK = [], wOK = false, wBusy = false, wRes = null, wJob = 0, wParts = null, wLeft = 0, wT0 = 0, wSlow = 0;
+try {
+  const url = URL.createObjectURL(new Blob([document.getElementById('wsrc').textContent], { type: 'text/javascript' }));
+  const N = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  for (let k = 0; k < N; k++) { const w = new Worker(url); w.onmessage = wDone; w.onerror = () => { wOK = false; wBusy = false; }; WK.push(w); }
+  wOK = true;
+} catch (e) { wOK = false; }
+function wDone(e) {
+  const d = e.data; if (d.id !== wJob) return;
+  wParts[d.k] = d;
+  if (--wLeft === 0) {
+    wRes = { COLS: d.COLS, N: WK.length, parts: wParts }; wBusy = false;
+    const dt = performance.now() - wT0;
+    wSlow = wSlow * 0.8 + (dt > 70 ? 1 : 0) * 0.2;
+    if (wSlow > 0.6 && COLS > 64) { COLS -= 8; wSlow = 0; resize(); }
+  }
+}
+function wLaunch(st) {
+  if (wBusy) return;
+  wBusy = true; wJob++; wLeft = WK.length; wParts = new Array(WK.length); wT0 = performance.now();
+  WK.forEach((w, k) => w.postMessage(Object.assign({ id: wJob, k, N: WK.length }, st)));
+}
+function wDraw(fade) {
+  if (!wRes || wRes.COLS !== COLS) return;
+  X.globalAlpha = fade;
+  const N = wRes.N;
+  for (let k = 0; k < N; k++) {
+    const P = wRes.parts[k]; if (!P) continue;
+    const o = P.out; let r = 0;
+    for (let j = k; j < ROWS; j += N, r++) for (let i = 0; i < COLS; i++) {
+      const q = (r * COLS + i) * 4, ci = o[q]; if (!ci) continue;
+      X.fillStyle = `rgb(${o[q + 1]},${o[q + 2]},${o[q + 3]})`; X.fillText(RAMP[ci], i * CW, j * CH);
+    }
+  }
+  X.globalAlpha = 1;
 }
 
 // ---------- çizim ----------
@@ -353,13 +531,15 @@ function frame(now) {
   if (t < 0.1) { cutDone = false; burstDone = false; }
   const tStart = performance.now();
   const fade = 1 - ease((t - (T_LOOP - 0.9)) / 0.9);
-  const nature = t < T_CUT ? 1 : 0;
+  const WAVE = 2.6, wu = clamp((t - T_CUT) / WAVE, 0, 1);
+  const nature = wu < 1 ? 1 : 0;
 
   // --- zaman çizelgesi ---
   // el: sağ önden gelir, sapı kavrar, çeker, bırakır, gider
   const gx = 0.22, gz = 0.38, gy0 = -0.55;               // kavrama noktası (sap içinden geçer)
   const come = ease((t - 1.4) / (T_GRAB - 1.4));
-  const pull = ease((t - T_PULL) / 0.55) * 0.32;
+  const pu = clamp((t - T_PULL) / 0.6, 0, 1);
+  const pull = pu < 0.3 ? -0.05 * ease(pu / 0.3) : -0.05 + 0.37 * (1 - Math.pow(1 - (pu - 0.3) / 0.7, 3));
   const leave = ease((t - 6.0) / 1.4);
   hx = gx + (1 - come) * 2.4 + leave * 2.6;
   hz = gz + (1 - come) * 2.2 + leave * 1.8;
@@ -376,7 +556,7 @@ function frame(now) {
   spin = sp * 0.3; scs = Math.cos(spin); ssn = Math.sin(spin);
   const bloom = clamp((t - 7.0) / 4.5, 0, 1);
   buildRose(bloom, t);
-  clipGround = nature > 0;
+  clipGround = t < T_CUT + 0.15;
 
   setCam(t);
   X.globalCompositeOperation = 'source-over';
@@ -387,55 +567,90 @@ function frame(now) {
   const gp = project([0, GROUND, 0]);
   const groundRow = Math.floor(gp[1] / CH);
   const horizon = Math.max(4, Math.floor(project([0, GROUND, -40])[1] / CH));
+  WV = t > T_CUT ? { x: gp[0], y: gp[1], R: (wu < 0.5 ? 2 * wu * wu : 1 - Math.pow(-2 * wu + 2, 2) / 2) * Math.hypot(PW, PH) * 1.1 + PW * 0.03, band: PW * 0.12, dim: 1 - 0.5 * wu } : null;
   if (nature) drawNature(t, horizon);
+  // karanlıkta gülün etrafında kırmızı hale
+  if (t > T_CUT) {
+    const hk = ease((t - T_CUT) / 2) * (0.55 + 0.45 * ease((t - 7) / 4)) * fade;
+    const hp0 = project([0, HY + 0.3, 0]), hr = PW * (0.28 + 0.2 * ease((t - 7) / 4));
+    const g = X.createRadialGradient(hp0[0], hp0[1], 0, hp0[0], hp0[1], hr);
+    g.addColorStop(0, `rgba(150,10,35,${0.22 * hk})`); g.addColorStop(1, 'rgba(150,10,35,0)');
+    X.fillStyle = g; X.fillRect(hp0[0] - hr, hp0[1] - hr, hr * 2, hr * 2);
+  }
+  // ışın sadece nesnelerin bulunduğu kutularda atılır (hız = daha sık ızgara)
+  const ff = PH * 1.05 * FOC;
+  if (!RM || RM.length !== COLS * ROWS) RM = new Uint8Array(COLS * ROWS); else RM.fill(0);
+  const markBox = pts => {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const [p, r] of pts) {
+      const d = sub(p, camPos), z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+      if (z < 0.5) { x0 = 0; x1 = PW; y0 = 0; y1 = PH; break; }
+      const q = project(p), rr = r * ff / z;
+      x0 = Math.min(x0, q[0] - rr); x1 = Math.max(x1, q[0] + rr); y0 = Math.min(y0, q[1] - rr); y1 = Math.max(y1, q[1] + rr);
+    }
+    const i0 = Math.max(0, Math.floor(x0 / CW) - 1), i1 = Math.min(COLS - 1, Math.ceil(x1 / CW) + 1);
+    const j0 = Math.max(0, Math.floor(y0 / CH) - 1), j1 = Math.min(ROWS - 1, Math.ceil(y1 / CH) + 1);
+    for (let j = j0; j <= j1; j++) RM.fill(1, j * COLS + i0, j * COLS + i1 + 1);
+  };
+  markBox([[[0, HY + 0.3, 0], 1.15], [[0, HY - 1.2, 0], 0.75], [[0, HY - 2.6, 0], 0.35]]);
+  if (handOn) markBox([[[hx, hy, hz], 1.5], [[hx + 1.3, hy - 0.9, hz + 1.0], 0.5], [[hx + 2.6, hy - 1.8, hz + 2.0], 0.45]]);
 
   const f = PH * 1.05 * FOC;
   const glow = ease((t - 9) / 2) * (0.85 + 0.15 * Math.sin(t * 2.4));
 
+  if (wOK) {
+    // 3B sahne çekirdeklerde hesaplanır; burada son biten kare çizilir
+    wLaunch({ COLS, ROWS, CW, CH, PW, PH, f, camPos, fw, rt, up, LIGHT, RIM, RM: RM.slice(), RL: RAMP.length,
+      PET: PET.slice(0, nPet * NP), nPet, nHead, caps: caps.slice(0, nCaps * 7), nCaps,
+      HY, lean, scs, ssn, hx, hy, hz, handOn, clipGround, GROUND, glow });
+    wDraw(fade);
+  } else {
   for (let j = 0; j < ROWS; j++) {
-    const sy2 = PH / 2 - (j + 0.5) * CH;
-    for (let i = 0; i < COLS; i++) {
-      const sx = (i + 0.5) * CW - PW / 2;
-      let dx = sx * rt[0] + sy2 * up[0] + f * fw[0], dy = sx * rt[1] + sy2 * up[1] + f * fw[1], dz = sx * rt[2] + sy2 * up[2] + f * fw[2];
-      const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
-      let tt = 1.0, hit = false, px, py, pz, steps = 0;
-      for (; steps < 90; steps++) {
-        px = camPos[0] + dx * tt; py = camPos[1] + dy * tt; pz = camPos[2] + dz * tt;
-        const d = map(px, py, pz);
-        if (d < 0.003) { hit = true; break; }
-        tt += d; if (tt > 10) break;
+      const sy2 = PH / 2 - (j + 0.5) * CH;
+      for (let i = 0; i < COLS; i++) {
+        if (!RM[j * COLS + i]) continue;
+        const sx = (i + 0.5) * CW - PW / 2;
+        let dx = sx * rt[0] + sy2 * up[0] + f * fw[0], dy = sx * rt[1] + sy2 * up[1] + f * fw[1], dz = sx * rt[2] + sy2 * up[2] + f * fw[2];
+        const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
+        let tt = 1.0, hit = false, px, py, pz, steps = 0;
+        for (; steps < 72; steps++) {
+          px = camPos[0] + dx * tt; py = camPos[1] + dy * tt; pz = camPos[2] + dz * tt;
+          const d = map(px, py, pz);
+          if (d < 0.004) { hit = true; break; }
+          tt += d; if (tt > 10) break;
+        }
+        if (!hit) continue;
+        const mat = lastMat, edgeR = lastRim;
+        if (clipGround && mat !== 3 && py < GROUND) continue;     // toprağın altı görünmez
+        const e = 0.003;
+        const a1 = map(px + e, py - e, pz - e), a2 = map(px - e, py - e, pz + e), a3 = map(px - e, py + e, pz - e), a4 = map(px + e, py + e, pz + e);
+        let nx = a1 - a2 - a3 + a4, ny = -a1 - a2 + a3 + a4, nz = -a1 + a2 - a3 + a4;
+        const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+        const vd = -(nx * dx + ny * dy + nz * dz);
+        if (vd < 0 && mat !== 3) { nx = -nx; ny = -ny; nz = -nz; }
+        const dif = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+        const rim = Math.max(0, nx * RIM[0] + ny * RIM[1] + nz * RIM[2]);
+        const ao = 1 - steps / 120;
+        let lum, col;
+        if (mat === 1) {
+          const lx0 = px, lz0 = pz, ly = py - HY;
+          const depth = clamp(1 - Math.hypot(lx0, lz0) / 0.55, 0, 1) * clamp(ly / 0.5, 0, 1);
+          const edge = clamp((edgeR - 0.78) / 0.14, 0, 1);
+          lum = clamp((0.04 + dif * 0.6 + rim * 0.25 + glow * 0.08) * ao * ao * (1 - depth * 0.6) + edge * 0.55, 0, 1);
+          col = `hsla(${350 + edge * 4},${85 - edge * 15}%,${12 + 45 * lum + edge * 18}%,${fade})`;
+        } else if (mat === 3) {
+          const spec = Math.pow(Math.max(0, dif), 8);
+          lum = clamp((0.12 + dif * 0.75 + rim * 0.35 + spec * 0.2) * ao, 0, 1);
+          const w = 255 * Math.min(1, lum * 1.1) | 0;
+          col = `rgba(${w},${w},${w * 0.96 | 0},${fade})`;
+        } else {
+          lum = clamp((0.14 + dif * 0.75 + rim * 0.3) * ao, 0, 1);
+          const w = 235 * Math.min(1, lum * 1.1) | 0;
+          col = `rgba(${w},${w},${w * 0.97 | 0},${fade})`;
+        }
+        const ci = Math.min(RAMP.length - 1, Math.max(1, Math.round(lum * (RAMP.length - 1))));
+        X.fillStyle = col; X.fillText(RAMP[ci], i * CW, j * CH);
       }
-      if (!hit) continue;
-      const mat = lastMat, edgeR = lastRim;
-      if (clipGround && mat !== 3 && py < GROUND) continue;     // toprağın altı görünmez
-      const e = 0.003;
-      const a1 = map(px + e, py - e, pz - e), a2 = map(px - e, py - e, pz + e), a3 = map(px - e, py + e, pz - e), a4 = map(px + e, py + e, pz + e);
-      let nx = a1 - a2 - a3 + a4, ny = -a1 - a2 + a3 + a4, nz = -a1 + a2 - a3 + a4;
-      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-      const vd = -(nx * dx + ny * dy + nz * dz);
-      if (vd < 0 && mat !== 3) { nx = -nx; ny = -ny; nz = -nz; }
-      const dif = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
-      const rim = Math.max(0, nx * RIM[0] + ny * RIM[1] + nz * RIM[2]);
-      const ao = 1 - steps / 120;
-      let lum, col;
-      if (mat === 1) {
-        const lx0 = px, lz0 = pz, ly = py - HY;
-        const depth = clamp(1 - Math.hypot(lx0, lz0) / 0.55, 0, 1) * clamp(ly / 0.5, 0, 1);
-        const edge = clamp((edgeR - 0.78) / 0.14, 0, 1);
-        lum = clamp((0.04 + dif * 0.6 + rim * 0.25 + glow * 0.08) * ao * ao * (1 - depth * 0.6) + edge * 0.55, 0, 1);
-        col = `hsla(${350 + edge * 4},${85 - edge * 15}%,${12 + 45 * lum + edge * 18}%,${fade})`;
-      } else if (mat === 3) {
-        const spec = Math.pow(Math.max(0, dif), 8);
-        lum = clamp((0.12 + dif * 0.75 + rim * 0.35 + spec * 0.2) * ao, 0, 1);
-        const w = 255 * Math.min(1, lum * 1.1) | 0;
-        col = `rgba(${w},${w},${w * 0.96 | 0},${fade})`;
-      } else {
-        lum = clamp((0.14 + dif * 0.75 + rim * 0.3) * ao, 0, 1);
-        const w = 235 * Math.min(1, lum * 1.1) | 0;
-        col = `rgba(${w},${w},${w * 0.97 | 0},${fade})`;
-      }
-      const ci = Math.min(RAMP.length - 1, Math.max(1, Math.round(lum * (RAMP.length - 1))));
-      X.fillStyle = col; X.fillText(RAMP[ci], i * CW, j * CH);
     }
   }
 
@@ -445,15 +660,19 @@ function frame(now) {
     for (let k = -6; k <= 6; k++) {
       const h = 1 + Math.round(2 * hash(k, 9) + Math.sin(t * 2 + k) * 0.5);
       for (let r = 0; r < h; r++) {
-        X.fillStyle = `hsla(${100 + k * 3},55%,${22 + r * 8}%,1)`;
-        X.fillText(Math.sin(t * 1.6 + k) > 0.3 ? '/' : Math.sin(t * 1.6 + k) < -0.3 ? '\\' : '|', (ci + k) * CW, (groundRow - r + 1) * CH);
+        nat(Math.sin(t * 1.6 + k) > 0.3 ? '/' : Math.sin(t * 1.6 + k) < -0.3 ? '\\' : '|', `hsla(${100 + k * 3},55%,${22 + r * 8}%,1)`, (ci + k) * CW, (groundRow - r + 1) * CH);
       }
     }
   }
 
   // --- koparma anı: toprak saçılır, her şey kararır ---
   const stemEnd = project([0, HY - 2.6, 0]);
-  if (!cutDone && t > T_CUT) { cutDone = true; dirt(40, gp[0], gp[1]); burst(25, gp[0], gp[1], PW * 0.006, 30); }
+  if (!cutDone && t > T_CUT) { cutDone = true; dirt(40, gp[0], gp[1]); burst(30, gp[0], gp[1], PW * 0.007, 20); }
+  if (WV && wu < 1) for (let n = 0; n < 14; n++) {
+    const a = Math.random() * Math.PI * 2, x = WV.x + Math.cos(a) * WV.R, y = WV.y + Math.sin(a) * WV.R / 1.1;
+    if (x < 0 || x > PW || y < 0 || y > PH) continue;
+    parts.push({ x, y, vx: (Math.random() - 0.5) * PW * 0.001, vy: -PW * (0.0008 + Math.random() * 0.0015), life: 0.8 + Math.random() * 0.5, ch: ".'*`"[n % 4], kind: 3 });
+  }
   // --- açarken parıltı + düşen yapraklar ---
   const hp = project([0, HY + 0.35, 0]);
   if (!burstDone && t > 11.3) { burst(50, hp[0], hp[1], PW * 0.01, 340); burstDone = true; }
@@ -463,9 +682,10 @@ function frame(now) {
     const p = parts[k];
     if (p.kind === 1) { p.ph += 0.05; p.x += p.vx + Math.sin(p.ph) * PW * 0.0015; p.y += p.vy; p.life -= 0.006; }
     else if (p.kind === 2) { p.x += p.vx; p.y += p.vy; p.vy += PW * 0.0004; p.life -= 0.012; }
+    else if (p.kind === 3) { p.x += p.vx + Math.sin(p.y * 0.05) * 0.3; p.y += p.vy; p.life -= 0.02; }
     else { p.x += p.vx; p.y += p.vy; p.vy += 0.02; p.vx *= 0.97; p.life -= 0.016; }
     if (p.life <= 0 || p.y > PH) { parts.splice(k, 1); continue; }
-    X.fillStyle = p.kind === 1 ? `hsla(350,85%,45%,${Math.min(1, p.life) * fade})` : p.kind === 2 ? `hsla(28,45%,${30 + 20 * Math.min(1, p.life)}%,${Math.min(1, p.life) * fade})` : `hsla(${p.hue},100%,78%,${p.life * fade})`;
+    X.fillStyle = p.kind === 3 ? `hsla(${25 + 20 * p.life},90%,${35 + 30 * p.life}%,${Math.min(1, p.life) * fade})` : p.kind === 1 ? `hsla(350,85%,45%,${Math.min(1, p.life) * fade})` : p.kind === 2 ? `hsla(28,45%,${30 + 20 * Math.min(1, p.life)}%,${Math.min(1, p.life) * fade})` : `hsla(${p.hue},100%,78%,${p.life * fade})`;
     X.fillText(p.ch, p.x, p.y);
   }
 
