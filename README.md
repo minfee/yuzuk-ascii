@@ -2,7 +2,9 @@
 
 ASCII karakterlerle çizilmiş, tarayıcıda çalışan 3D bir animasyon. Beyaz bir el ekranın derinliğinden izleyiciye doğru uzanıp açılıyor, avucundan renkli, parlayan bir elmas yüzük yükseliyor ve üstünde mesaj harf harf beliriyor.
 
-**Canlı:** https://minfee.github.io/yuzuk-ascii/
+**Canlı:**
+- 💍 Yüzük: https://minfee.github.io/yuzuk-ascii/
+- 🌹 Açan gül: https://minfee.github.io/yuzuk-ascii/gul.html
 
 ## Özellikler
 - Saf JavaScript + Canvas, kütüphane yok
